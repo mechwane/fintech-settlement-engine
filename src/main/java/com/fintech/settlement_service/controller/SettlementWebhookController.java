@@ -14,6 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 
 
@@ -106,10 +107,26 @@ public class SettlementWebhookController {
                     .body(new WebhookResponse("rejected", null, "Malformed JSON payload"));
         }
 
+        if (req.reversalReference() == null || req.reversalReference().isBlank()
+                || req.originalTransactionReference() == null || req.originalTransactionReference().isBlank()) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(new WebhookResponse("rejected", req.reversalReference(), "Missing reversal references"));
+        }
+
         SettlementLedger original = ledgerRepository.findByTransactionReference(req.originalTransactionReference())
                 .orElse(null);
 
-        if(req.reversalReference()==null||req.reversalReference().isBlank()||req.originalTransactionReference()==null||req.originalTransactionReference().isBlank())return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(new WebhookResponse("rejected",req.reversalReference(),"Missing reversal references"));if(original==null)return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new WebhookResponse("rejected",req.reversalReference(),"Original transaction not found"));if(!"SETTLED".equals(original.getStatus()))return ResponseEntity.status(HttpStatus.CONFLICT).body(new WebhookResponse("rejected",req.reversalReference(),"Only SETTLED credits can be reversed"));if(ledgerRepository.markOriginalAsReversed(original.getTransactionReference())==0)return ResponseEntity.status(HttpStatus.CONFLICT).body(new WebhookResponse("ignored",req.reversalReference(),"Already reversed"));int inserted = ledgerRepository.insertLedgerEntryIdempotently(
+        if (original == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(new WebhookResponse("rejected", req.reversalReference(), "Original transaction not found"));
+        }
+        if (!"SETTLED".equals(original.getStatus())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(new WebhookResponse("rejected", req.reversalReference(), "Only SETTLED credits can be reversed"));
+        }
+
+        // 1. Insert the reversal ledger entry FIRST (idempotent) — ensures atomic rollback if anything fails
+        int inserted = ledgerRepository.insertLedgerEntryIdempotently(
                 req.reversalReference(),
                 original.getVirtualAccountNumber(),
                 original.getMerchantId(),
@@ -123,14 +140,25 @@ public class SettlementWebhookController {
             return ResponseEntity.ok(new WebhookResponse("ignored", req.reversalReference(), "Reversal already processed"));
         }
 
-        // 2. Atomically debit merchant wallet (fails safely if merchant already withdrew funds)
+        // 2. Atomically debit merchant wallet; map insufficient balance to 409 Conflict (not 500)
         int debited = walletRepository.debitWalletIfSufficient(
                 original.getMerchantId(),
                 original.getMerchantPayoutKobo()
         );
 
         if (debited == 0) {
-            throw new IllegalStateException("Insufficient merchant wallet balance for reversal " + req.reversalReference());
+            // Reversal entry exists; cannot debit wallet → roll back via exception so TXN rolls back both
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Insufficient merchant wallet balance for reversal " + req.reversalReference());
+        }
+
+        // 3. Only AFTER successful debit, mark original as reversed
+        if (ledgerRepository.markOriginalAsReversed(original.getTransactionReference()) == 0) {
+            // Should not happen if we're the first to insert reversal, but guard anyway
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Original transaction " + req.originalTransactionReference() + " already reversed");
         }
 
         log.warn("[REVERSAL COMMITTED] Reversal {} reversed original txn {} | Debited {} kobo from merchant {}",

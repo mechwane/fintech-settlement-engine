@@ -41,7 +41,7 @@ public class KafkaReliabilityConfig {
     }
 
     @Bean
-    public BeanPostProcessor kafkaContainerFactoryBinder(CommonErrorHandler kafkaErrorHandler) {
+    public static BeanPostProcessor kafkaContainerFactoryBinder(CommonErrorHandler kafkaErrorHandler) {
         return new BeanPostProcessor() {
             @Override
             public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {

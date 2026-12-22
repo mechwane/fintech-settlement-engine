@@ -39,12 +39,17 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | `GET` | `/` | Public | Live Settlement & Reconciliation Web Console |
 | `POST` | `/api/v1/settlements/webhook` | `X-Webhook-Signature` | Ingest signed NIBSS virtual account credit into Outbox |
+| `POST` | `/api/v1/settlements/reversal` | `X-Webhook-Signature` | **Reversal of SETTLED credits** — body: `{ "reversalReference", "originalTransactionReference" }`; inserts compensating REVERSED ledger entry, debits merchant wallet (409 if insufficient), marks original REVERSED |
 | `POST` | `/api/v1/payouts` | `X-Webhook-Signature` | Execute two-phase locked merchant disbursement |
 | `POST` | `/api/v1/virtual-accounts` | `X-Webhook-Signature` | Provision virtual account & custom basis-point fee tier |
 | `GET` | `/api/v1/virtual-accounts` | Public | List registered virtual accounts and fee caps |
 | `GET` | `/api/v1/settlements/reconcile` | Public | Run T+0 wallet-vs-ledger parity audit |
 | `GET` | `/api/v1/admin/dlt` | Public | Inspect quarantined poison-pill events |
 | `GET` | `/api/v1/dashboard/overview` | Public | Aggregated telemetry payload for the web console |
+| `GET` | `/api/v1/payouts` | Public | List all merchant payouts with status & remaining balance |
+| `POST` | `/api/v1/wallets/seed` | Public | **Demo endpoint** — seed test wallet balances in Redis (non-production) |
+| `POST` | `/api/v1/wallets/disburse-vulnerable` | Public | **DEMO ENDPOINT (INTENTIONAL)** — naive TOCTOU-vulnerable Redis disbursement for demo/educational purposes; uses GET/SET with sleep, no locks |
+| `POST` | `/api/v1/wallets/disburse-secure` | Public | **Demo endpoint** — atomic Redis DECR-based disbursement; no DB/ledger involvement, for educational comparison only |
 
 ---
 
