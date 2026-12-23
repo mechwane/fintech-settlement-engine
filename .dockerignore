@@ -1,0 +1,4 @@
+target/
+.git/
+*.sh
+README.md
